@@ -1,11 +1,11 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, nextTick } from 'vue'
 import LayoutWithSidebar from '../components/LayoutWithSidebar.vue'
 import { useMarkdown } from '../composables/useMarkdown'
 
 const {
   posts, loading, activePost,
-  categories, searchQuery, filteredPosts, selectPost: selectPostRaw,
+  categories, globalSearch, selectPost: selectPostRaw,
 } = useMarkdown('/src/content/cs-notes/')
 
 const activeSection = ref(0)
@@ -23,6 +23,17 @@ function selectSection(i) {
   window.scrollTo(0, 0)
 }
 
+function jumpToResult(result) {
+  selectPostRaw(result.postId)
+  activeSection.value = result.sectionIndex
+  window.scrollTo(0, 0)
+  nextTick(() => {
+    if (result.headingId) {
+      document.getElementById(result.headingId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  })
+}
+
 onMounted(() => {
   if (posts.value.length > 0 && !activePost.value) {
     selectPost(posts.value[0].id)
@@ -37,11 +48,11 @@ onMounted(() => {
     :sub-headings="currentSection?.subHeadings || []"
     :active-section="activeSection"
     :categories="categories"
-    :search-query="searchQuery"
+    :global-search="globalSearch"
     :active-id="activePost?.id"
-    @update:search-query="searchQuery = $event"
     @select-post="selectPost"
     @select-section="selectSection"
+    @jump="jumpToResult"
   >
     <template #content>
       <div v-if="loading" class="bg-white rounded-2xl border border-slate-100 p-6 shadow-sm">

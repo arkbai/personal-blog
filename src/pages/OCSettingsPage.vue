@@ -1,12 +1,21 @@
 <script setup>
-import { onMounted } from 'vue'
+import { onMounted, nextTick } from 'vue'
 import LayoutWithSidebar from '../components/LayoutWithSidebar.vue'
 import { useMarkdown } from '../composables/useMarkdown'
 
 const {
   posts, loading, activePost,
-  categories, searchQuery, filteredPosts, selectPost,
+  categories, globalSearch, selectPost,
 } = useMarkdown('/src/content/oc-settings/')
+
+function jumpToResult(result) {
+  selectPost(result.postId)
+  nextTick(() => {
+    if (result.fullHeadingId) {
+      document.getElementById(result.fullHeadingId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  })
+}
 
 onMounted(() => {
   if (posts.value.length > 0 && !activePost.value) {
@@ -19,10 +28,10 @@ onMounted(() => {
   <LayoutWithSidebar
     placeholder="搜索OC设定..."
     :categories="categories"
-    :search-query="searchQuery"
+    :global-search="globalSearch"
     :active-id="activePost?.id"
-    @update:search-query="searchQuery = $event"
     @select-post="selectPost"
+    @jump="jumpToResult"
   >
     <template #content>
       <div v-if="loading" class="bg-white rounded-2xl border border-slate-100 p-6 shadow-sm">

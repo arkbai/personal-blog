@@ -151,7 +151,7 @@ function splitSections(raw) {
     if (new RegExp(`^#{${l}}\\s`, 'm').test(raw)) { level = l; break }
   }
   if (!level) {
-    return [{ id: 's0', title: '', html: renderMarkdown(raw), subHeadings: extractSubHeadings(raw) }]
+    return [{ id: 's0', title: '', raw, html: renderMarkdown(raw), subHeadings: extractSubHeadings(raw) }]
   }
   const re = new RegExp(`^(#{${level}})\\s+(.+)$`, 'gm')
   const matches = [...raw.matchAll(re)]
@@ -159,15 +159,66 @@ function splitSections(raw) {
     const start = m.index + m[0].length
     const end = i + 1 < matches.length ? matches[i + 1].index : raw.length
     const body = raw.slice(start, end).trim()
-    return { id: `s${i}`, title: m[2].trim(), html: renderMarkdown(body), subHeadings: extractSubHeadings(body) }
+    return { id: `s${i}`, title: m[2].trim(), raw: body, html: renderMarkdown(body), subHeadings: extractSubHeadings(body) }
   })
+}
+
+// ── 全局搜索索引 ──
+// 将每篇笔记按 h2/h3 标题拆成「块」，每个块记录所在节、标题 id（用于跳转）与原始文本
+function buildSearchBlocks(post) {
+  const blocks = []
+  const headingRe = /^(#{2,3})\s+(.+)$/gm
+  const clean = (t) => (t || '').replace(/==(.+?)==/g, '$1').trim()
+  let cumulative = 0 // 跨节累计的 h2/h3 数，用于「整篇渲染」时的 sub-N id
+
+  post.sections.forEach((section, si) => {
+    const matches = [...section.raw.matchAll(headingRe)]
+    const lead = matches.length ? section.raw.slice(0, matches[0].index).trim() : section.raw.trim()
+
+    const add = (text, headingText, sectionId, fullId, level) => {
+      if (!text || !text.trim()) return
+      blocks.push({
+        postId: post.id,
+        postTitle: post.title,
+        sectionIndex: si,
+        sectionTitle: clean(section.title),
+        headingText,
+        headingId: sectionId,
+        fullHeadingId: fullId,
+        level,
+        text,
+      })
+    }
+
+    if (lead) add(lead, clean(section.title), null, null, 2)
+    matches.forEach((m, mi) => {
+      const start = m.index + m[0].length
+      const end = mi + 1 < matches.length ? matches[mi + 1].index : section.raw.length
+      add(section.raw.slice(start, end), clean(m[2]), `sub-${mi}`, `sub-${cumulative + mi}`, m[1].length)
+    })
+    cumulative += matches.length
+  })
+
+  return blocks
+}
+
+// 生成带高亮标记的上下文片段
+function makeSnippet(text, idx, qlen) {
+  const win = 26
+  const start = Math.max(0, idx - win)
+  const end = Math.min(text.length, idx + qlen + win)
+  const clean = (s) => s.replace(/\s+/g, ' ').replace(/<[^>]+>/g, '').replace(/==/g, '').replace(/\*\*/g, '').replace(/`/g, '')
+  const prefix = clean(text.slice(start, idx))
+  const match = clean(text.slice(idx, idx + qlen))
+  const suffix = clean(text.slice(idx + qlen, end))
+  return `${start > 0 ? '…' : ''}${prefix}<mark>${match}</mark>${suffix}${end < text.length ? '…' : ''}`
 }
 
 export function useMarkdown(globPattern) {
   const posts = ref([])
   const loading = ref(true)
   const activeId = ref(null)
-  const searchQuery = ref('')
+  let searchBlocks = []
 
   function loadPosts() {
     try {
@@ -192,6 +243,7 @@ export function useMarkdown(globPattern) {
         if (a.category !== b.category) return a.category.localeCompare(b.category)
         return a.title.localeCompare(b.title)
       })
+      searchBlocks = results.flatMap(buildSearchBlocks)
     } catch (e) {
       console.error('Failed to load markdown files:', e)
     }
@@ -206,7 +258,7 @@ export function useMarkdown(globPattern) {
 
   const categories = computed(() => {
     const map = new Map()
-    for (const post of filteredPosts.value) {
+    for (const post of posts.value) {
       const cat = post.category || '未分类'
       if (!map.has(cat)) map.set(cat, [])
       map.get(cat).push(post)
@@ -219,15 +271,37 @@ export function useMarkdown(globPattern) {
     return entries
   })
 
-  const filteredPosts = computed(() => {
-    const q = searchQuery.value.trim().toLowerCase()
-    if (!q) return posts.value
-    return posts.value.filter((p) => p.title.toLowerCase().includes(q))
-  })
+  function globalSearch(query) {
+    const q = query.trim().toLowerCase()
+    if (!q) return []
+    const out = []
+    for (const block of searchBlocks) {
+      const lower = block.text.toLowerCase()
+      let idx = lower.indexOf(q)
+      if (idx === -1) continue
+      const snippets = []
+      while (idx !== -1 && snippets.length < 3) {
+        snippets.push(makeSnippet(block.text, idx, q.length))
+        idx = lower.indexOf(q, idx + q.length)
+      }
+      out.push({
+        postId: block.postId,
+        postTitle: block.postTitle,
+        sectionIndex: block.sectionIndex,
+        sectionTitle: block.sectionTitle,
+        headingText: block.headingText,
+        headingId: block.headingId,
+        fullHeadingId: block.fullHeadingId,
+        level: block.level,
+        snippets,
+      })
+    }
+    return out
+  }
 
   function selectPost(id) {
     activeId.value = id
   }
 
-  return { posts, loading, activePost, categories, searchQuery, filteredPosts, selectPost }
+  return { posts, loading, activePost, categories, globalSearch, selectPost }
 }
